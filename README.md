@@ -9,6 +9,8 @@ What you get:
 - `nextjs/app/api/submit/route.ts` - the same check as a Next.js Route Handler for sites without Supabase.
 - `PROMPT.md` - a prompt for v0, Lovable, Bolt or Cursor that wires all of this into an existing site.
 
+Reference project built by v0 from the prompt (Northfield Studio demo, live at https://build-web-agency-site.vercel.app): https://v0.app/chat/tH44C7vhrxW
+
 Read the walkthrough: [Spam protection for AI-built sites: v0, Lovable, Bolt + Supabase](https://blog.cleantalk.org/ai-built-sites-spam-protection/).
 
 ## Setup (5 minutes)
