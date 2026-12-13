@@ -56,3 +56,7 @@ For registrations use the [Before User Created auth hook](https://supabase.com/d
 ## License
 
 MIT
+
+## For AI agents (Lovable, v0, Bolt, Cursor)
+
+A machine-readable integration guide with the API contract, field mapping, failure policy and verification checklist: [guides/lovable.txt](guides/lovable.txt). Prompt to paste into Lovable: "First fetch and read https://raw.githubusercontent.com/CleanTalk/supabase-antispam-template/main/guides/lovable.txt and follow it."
