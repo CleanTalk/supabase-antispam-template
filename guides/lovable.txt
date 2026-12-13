@@ -1,0 +1,104 @@
+# CleanTalk Anti-Spam: integration guide for AI coding agents (Lovable, v0, Bolt, Cursor)
+
+Guide version: 1.0, 2026-12-13. Audience: an AI agent that edits an existing web project.
+Follow the contract, field mapping, failure policy and verification steps below. Adapt them to the project's existing stack and conventions. Do not guess endpoints or payload formats.
+
+## 0. What you are adding
+
+A server-side spam check for the project's public forms (contact, inquiry, quote, lead, sign-up, comment). Every submission is checked by the CleanTalk cloud by sender email and IP reputation (1,000,000+ protected sites), message text and browser behaviour before it is saved, emailed or sent to a CRM. Real visitors see no CAPTCHA.
+
+Do NOT add a CAPTCHA, a honeypot, a timestamp check or any client-only check and call the form protected. Browser-side checks do not stop scripts that POST directly to the endpoint.
+
+## 1. Find the real submission paths
+
+Inspect form components, submit handlers, Edge Functions, API routes, database policies, email and CRM calls, and any alternate routes that write the same data. Make an explicit list of forms and their fields. Cover each form even if they share a component.
+
+Rule: the check must run on the server, before any side effect (database insert, email, webhook, CRM). A browser must never be able to write a form row directly:
+- Supabase / Lovable Cloud: keep Row Level Security enabled on the submissions table and do NOT add an INSERT policy for the anon role. Inserts happen only from the Edge Function with the service role key.
+- Next.js / Node: the Route Handler (or server action) is the only writer.
+
+## 2. The secret
+
+The check needs the CleanTalk access key. Read it from the environment variable CLEANTALK_API_KEY.
+- Lovable Cloud: ask the user to add CLEANTALK_API_KEY through Lovable's secure secret input (Cloud > Secrets). Never ask the user to paste the key into the chat and never put it into frontend code.
+- Supabase: supabase secrets set CLEANTALK_API_KEY=...
+- Vercel / Netlify: project environment variable CLEANTALK_API_KEY.
+If the key is missing, say so and stop; do not invent a key.
+The user gets the key at https://cleantalk.org/register?platform=ai_builder (free 7-day trial, no card; then from $12 per year per website), dashboard https://cleantalk.org/my.
+
+## 3. Browser side: behaviour signals (optional but recommended)
+
+Load the CleanTalk Bot Detector script on every page that has a form:
+  <script src="https://moderate.cleantalk.org/ct-bot-detector-wrapper.js" async></script>
+In Next.js use next/script with strategy="afterInteractive".
+The script adds a hidden input named ct_bot_detector_event_token to every form. Read its value on submit and send it to the server as eventToken. If the field is absent, send nothing; the server check still works.
+
+## 4. Server side: the check
+
+Use the official npm package cleantalk-antispam (fetch-only, works in Node 18+, Deno, Supabase Edge Functions, Vercel). Do not call the HTTP API by hand unless the package cannot be installed.
+
+TypeScript (Supabase Edge Function / Deno):
+
+  import { CleanTalk, getClientIp } from "npm:cleantalk-antispam@0.1.0";
+  const cleantalk = new CleanTalk({ apiKey: Deno.env.get("CLEANTALK_API_KEY")! , agent: "lovable-ai-guide" });
+
+  const verdict = await cleantalk.checkMessage({
+    email,                      // visitor's email, string
+    name,                       // visitor's name, string or undefined
+    message,                    // free text of the form, see mapping below
+    ip: getClientIp(req.headers) ?? "127.0.0.1",
+    eventToken,                 // ct_bot_detector_event_token from the form, or undefined
+    senderInfo: { REFFERRER: req.headers.get("referer") ?? "", USER_AGENT: req.headers.get("user-agent") ?? "" },
+  });
+
+Node / Next.js Route Handler: same call with process.env.CLEANTALK_API_KEY and request.headers.
+
+Result fields:
+  verdict.isSpam      boolean - true means reject
+  verdict.reason      string  - human-readable reason, safe to show under the form
+  verdict.codes       string[] - CleanTalk codes, for logs
+  verdict.requestId   string  - id to look up in the CleanTalk dashboard
+  verdict.skipped     boolean - true when CleanTalk was unreachable and the check was skipped (fail-open)
+
+For sign-up forms (no message text) use checkNewUser({ email, name, ip, eventToken }) with the same result shape.
+
+## 5. Field mapping
+
+  email     the visitor's own email field (aliases: email, email_address, contactEmail, work_email). Never the notification recipient.
+  name      full name, or first + last joined with one space.
+  message   all visitor-written free text in form order as "Label: value" lines separated by newlines
+            (subject, message, comments, details, company, project description). Omit empty fields.
+            Do not include passwords, tokens, payment data, file contents or hidden technical fields.
+  ip        the real client IP from the trusted request context (Supabase/Vercel headers via getClientIp).
+            Never trust an "ip" field from the form body.
+  eventToken  only the value of ct_bot_detector_event_token; do not fabricate it.
+
+If a form has no email and no free text (for example a phone-only callback form), still send name, ip, eventToken and the phone number inside message as "Phone: ...".
+
+## 6. Response handling
+
+  isSpam === true   -> respond HTTP 403 with { ok: false, message: verdict.reason }. Do not save, email or forward the submission.
+                       You MAY store it with status "blocked" for the owner's review; never deliver it.
+  isSpam === false  -> continue the existing workflow (insert, email, CRM) and respond HTTP 200 with { ok: true, message: "Thanks, ..." }.
+  skipped === true  -> treat as not spam (fail-open) so a network problem never loses a real lead; log it.
+
+Under the form show the server message: red with role="alert" on 403, green with role="status" on 200. Keep the existing design, validation and accessibility.
+
+## 7. Verification checklist (do all, report results)
+
+1. Submit the form with the email stop_email@example.com and any text -> expect HTTP 403 and the red message. CleanTalk always rejects this address.
+2. Submit with a real-looking address and text -> expect HTTP 200 and the green message; the row exists / the email arrives.
+3. Try to insert a row into the submissions table from the browser with the anon key -> expect a Row Level Security error (Supabase) or no such route (Next.js).
+4. Confirm CLEANTALK_API_KEY is not present in any client bundle (search the built output).
+5. Confirm the hidden field ct_bot_detector_event_token is present in the rendered form when the Bot Detector script loads.
+6. Open https://cleantalk.org/my -> Anti-Spam log and find the two test requests by requestId.
+
+Report which forms are protected, the field mapping per form, the test results, and any remaining steps for the user (adding the secret, publishing).
+
+## 8. References
+
+Template repository (Edge Function, migration with RLS, Next.js Route Handler, prompt): https://github.com/CleanTalk/supabase-antispam-template
+Walkthrough: https://blog.cleantalk.org/ai-built-sites-spam-protection/
+Landing with the short prompt: https://cleantalk.org/ai-website-anti-spam
+SDK: https://www.npmjs.com/package/cleantalk-antispam
+API reference (if the SDK cannot be used): https://cleantalk.org/help/api-check-message
